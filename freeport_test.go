@@ -1,6 +1,7 @@
 package freeport
 
 import (
+	"net"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -68,4 +69,39 @@ func TestGetFreePortInRange(t *testing.T) {
 		require.NotNil(t, err)
 		require.Nil(t, port)
 	})
+}
+
+func TestGetFreePortIPv6(t *testing.T) {
+	if _, err := net.Listen("tcp", "[::1]:0"); err != nil {
+		t.Skip("no IPv6 loopback")
+	}
+	for _, protocol := range []Protocol{TCP, UDP} {
+		port, err := GetFreePort("::1", protocol)
+		require.Nil(t, err)
+		require.NotNil(t, port)
+		require.Equal(t, "::1", port.Address)
+		require.NotZero(t, port.Port)
+	}
+}
+
+func TestGetFreePortOnInterface(t *testing.T) {
+	loopback := ""
+	interfaces, err := net.Interfaces()
+	require.Nil(t, err)
+	for _, itf := range interfaces {
+		if itf.Flags&net.FlagLoopback != 0 && itf.Flags&net.FlagUp != 0 {
+			loopback = itf.Name
+			break
+		}
+	}
+	if loopback == "" {
+		t.Skip("no loopback interface")
+	}
+	for _, protocol := range []Protocol{TCP, UDP} {
+		port, err := GetFreePortOnInterface(loopback, protocol)
+		require.Nil(t, err)
+		require.NotNil(t, port)
+		require.NotNil(t, net.ParseIP(port.Address), "address %q should be a plain IP", port.Address)
+		require.NotZero(t, port.Port)
+	}
 }

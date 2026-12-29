@@ -17,21 +17,36 @@ func GetFreePortOnInterface(interfaceName string, protocol Protocol) (*Port, err
 		return nil, err
 	}
 	for _, address := range addresses {
-		switch protocol {
-		case UDP:
-			if port, err := GetFreeUDPPort(address.String()); err == nil {
-				return port, nil
-			}
-		default:
-			if port, err := GetFreeTCPPort(address.String()); err == nil {
-				return port, nil
-			}
+		ip := interfaceAddressIP(address)
+		if ip == nil {
+			continue
+		}
+		host := ip.String()
+		// a link-local IPv6 address can only be listened on with its zone
+		if ip.To4() == nil && ip.IsLinkLocalUnicast() {
+			host += "%" + itf.Name
+		}
+		if port, err := GetFreePort(host, protocol); err == nil {
+			return port, nil
 		}
 	}
 	return nil, fmt.Errorf("couldn't find any free port on interface %s", interfaceName)
 }
 
 // GetFreePort from ip address and protocol
+// interfaceAddressIP returns the IP of an address that net.Interface.Addrs returned.
+// Those are *net.IPNet values, whose String() is in CIDR notation (127.0.0.1/8),
+// which is not an address that can be listened on.
+func interfaceAddressIP(address net.Addr) net.IP {
+	switch v := address.(type) {
+	case *net.IPNet:
+		return v.IP
+	case *net.IPAddr:
+		return v.IP
+	}
+	return nil
+}
+
 func GetFreePort(address string, protocol Protocol) (*Port, error) {
 	switch protocol {
 	case UDP:
@@ -69,7 +84,7 @@ func GetFreePortInRange(address string, protocol Protocol, minPort, maxPort int)
 
 // GetFreeTCPPort gets a free tcp port on address
 func GetFreeTCPPort(address string) (*Port, error) {
-	addr, err := net.ResolveTCPAddr("tcp", address+":0")
+	addr, err := net.ResolveTCPAddr("tcp", net.JoinHostPort(address, "0"))
 	if err != nil {
 		return nil, err
 	}
@@ -124,7 +139,7 @@ func GetPort(protocol Protocol, address string, port int) (*Port, error) {
 
 // GetFreeUDPPort gets a free udp port on address
 func GetFreeUDPPort(address string) (*Port, error) {
-	addr, err := net.ResolveUDPAddr("udp", address+":0")
+	addr, err := net.ResolveUDPAddr("udp", net.JoinHostPort(address, "0"))
 	if err != nil {
 		return nil, err
 	}
