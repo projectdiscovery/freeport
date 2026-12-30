@@ -17,18 +17,33 @@ func GetFreePortOnInterface(interfaceName string, protocol Protocol) (*Port, err
 		return nil, err
 	}
 	for _, address := range addresses {
-		switch protocol {
-		case UDP:
-			if port, err := GetFreeUDPPort(address.String()); err == nil {
-				return port, nil
-			}
-		default:
-			if port, err := GetFreeTCPPort(address.String()); err == nil {
-				return port, nil
-			}
+		ip := interfaceAddressIP(address)
+		if ip == nil {
+			continue
+		}
+		host := ip.String()
+		// a link-local IPv6 address can only be listened on with its zone
+		if ip.To4() == nil && ip.IsLinkLocalUnicast() {
+			host += "%" + itf.Name
+		}
+		if port, err := GetFreePort(host, protocol); err == nil {
+			return port, nil
 		}
 	}
 	return nil, fmt.Errorf("couldn't find any free port on interface %s", interfaceName)
+}
+
+// interfaceAddressIP returns the IP of an address that net.Interface.Addrs returned.
+// Those are *net.IPNet values, whose String() is in CIDR notation (127.0.0.1/8),
+// which is not an address that can be listened on.
+func interfaceAddressIP(address net.Addr) net.IP {
+	switch v := address.(type) {
+	case *net.IPNet:
+		return v.IP
+	case *net.IPAddr:
+		return v.IP
+	}
+	return nil
 }
 
 // GetFreePort from ip address and protocol
@@ -67,9 +82,17 @@ func GetFreePortInRange(address string, protocol Protocol, minPort, maxPort int)
 	return nil, fmt.Errorf("couldn't find free ports between %d and %d", minPort, maxPort)
 }
 
+// joinHostPort joins address and port, also when address is already in brackets ([::1])
+func joinHostPort(address, port string) string {
+	if len(address) > 1 && address[0] == '[' && address[len(address)-1] == ']' {
+		address = address[1 : len(address)-1]
+	}
+	return net.JoinHostPort(address, port)
+}
+
 // GetFreeTCPPort gets a free tcp port on address
 func GetFreeTCPPort(address string) (*Port, error) {
-	addr, err := net.ResolveTCPAddr("tcp", address+":0")
+	addr, err := net.ResolveTCPAddr("tcp", joinHostPort(address, "0"))
 	if err != nil {
 		return nil, err
 	}
@@ -94,7 +117,7 @@ func GetFreeTCPPort(address string) (*Port, error) {
 
 // GetPort for protocol is the specific port is free
 func GetPort(protocol Protocol, address string, port int) (*Port, error) {
-	hostport := net.JoinHostPort(address, fmt.Sprint(port))
+	hostport := joinHostPort(address, fmt.Sprint(port))
 	switch protocol {
 	case UDP:
 		addr, err := net.ResolveUDPAddr("udp", hostport)
@@ -124,7 +147,7 @@ func GetPort(protocol Protocol, address string, port int) (*Port, error) {
 
 // GetFreeUDPPort gets a free udp port on address
 func GetFreeUDPPort(address string) (*Port, error) {
-	addr, err := net.ResolveUDPAddr("udp", address+":0")
+	addr, err := net.ResolveUDPAddr("udp", joinHostPort(address, "0"))
 	if err != nil {
 		return nil, err
 	}
